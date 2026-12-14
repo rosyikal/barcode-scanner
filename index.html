@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Pindai KCT</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #152c38; background: #eef4f3; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(100% - 2rem, 32rem); margin: clamp(1rem, 5vw, 2rem) auto; }
+    h1 { margin: 0; font-size: 1.55rem; letter-spacing: -.025em; }
+    p { margin: .65rem 0 1rem; }
+    video:not([hidden]) { display: block; width: 100%; max-height: 62vh; background: #152c38; border-radius: .75rem; margin-bottom: 1rem; }
+    .scanner-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+    button { flex: 1 1 auto; min-height: 2.75rem; padding: .55rem .85rem; border: 1px solid #859d9b; border-radius: .5rem; background: #fff; color: #075c52; font: inherit; font-weight: 650; cursor: pointer; }
+    button:focus-visible { outline: 3px solid #188875; outline-offset: 3px; }
+  </style>
+  <script defer src="https://unpkg.com/@zxing/browser@0.1.5"></script>
+</head>
+<body>
+  <main>
+    <h1>Pindai barcode atau kode QR</h1>
+    <p id="scanner-status" role="status">Membuka kamera…</p>
+    <video id="camera-preview" aria-label="Preview kamera" autoplay muted playsinline hidden></video>
+    <div class="scanner-actions">
+      <button id="use-photo-button" type="button">Gunakan Foto</button>
+      <button id="cancel-button" type="button">Batal</button>
+    </div>
+  </main>
+  <script>
+    const scannerStatus = document.getElementById('scanner-status');
+    const cameraPreview = document.getElementById('camera-preview');
+    const usePhotoButton = document.getElementById('use-photo-button');
+    const cancelButton = document.getElementById('cancel-button');
+    const popupParameters = new URLSearchParams(window.location.hash.slice(1));
+    const scanId = popupParameters.get('scanId');
+    const appOrigin = popupParameters.get('appOrigin');
+    const appWindow = window.opener;
+    let cameraStream = null;
+    let scannerControls = null;
+    let scanFinished = false;
+
+    usePhotoButton.addEventListener('click', () => finishScan('kct-scan-use-photo'));
+    cancelButton.addEventListener('click', () => finishScan('kct-scan-cancel'));
+    window.addEventListener('pagehide', () => {
+      scanFinished = true;
+      stopCamera();
+    });
+    document.addEventListener('DOMContentLoaded', startCamera);
+
+    async function startCamera() {
+      if (scanFinished) return;
+      if (!appWindow || !scanId || !isHttpsOrigin(appOrigin)) {
+        scannerStatus.textContent = 'Buka pemindai lewat ikon barcode di aplikasi KCT.';
+        usePhotoButton.disabled = true;
+        return;
+      }
+
+      const BarcodeReader = window.ZXingBrowser?.BrowserMultiFormatReader;
+      if (!BarcodeReader) {
+        scannerStatus.textContent = 'Pemindai belum dapat dimuat. Muat ulang halaman atau gunakan foto.';
+        return;
+      }
+
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: 'environment' } }
+        });
+        if (scanFinished) {
+          stopCamera();
+          return;
+        }
+
+        cameraPreview.srcObject = cameraStream;
+        cameraPreview.hidden = false;
+        scannerStatus.textContent = 'Arahkan kamera ke barcode atau kode QR.';
+
+        scannerControls = await new BarcodeReader().decodeFromVideoElement(cameraPreview, result => {
+          if (!result || scanFinished) return;
+
+          const scannedNumber = result.getText().trim();
+          if (/^\d+$/.test(scannedNumber)) {
+            scannerStatus.textContent = 'Kode terbaca. Kembali ke pencarian KCT…';
+            finishScan('kct-scan-result', scannedNumber);
+          } else {
+            scannerStatus.textContent = 'Gunakan kode yang berisi angka ID Pelanggan atau Nomor Meter.';
+          }
+        });
+        if (scanFinished) stopCamera();
+      } catch {
+        stopCamera();
+        if (!scanFinished) {
+          scannerStatus.textContent = 'Kamera tidak dapat dibuka. Periksa izin kamera atau gunakan foto.';
+        }
+      }
+    }
+
+    function isHttpsOrigin(origin) {
+      try {
+        const url = new URL(origin);
+        return url.protocol === 'https:' && url.origin === origin;
+      } catch {
+        return false;
+      }
+    }
+
+    function stopCamera() {
+      scannerControls?.stop();
+      scannerControls = null;
+      for (const cameraTrack of cameraStream?.getTracks() ?? []) cameraTrack.stop();
+      cameraStream = null;
+      cameraPreview.srcObject = null;
+      cameraPreview.hidden = true;
+    }
+
+    function finishScan(type, number) {
+      if (scanFinished) return;
+      scanFinished = true;
+      stopCamera();
+
+      if (appWindow && !appWindow.closed && scanId && isHttpsOrigin(appOrigin)) {
+        appWindow.postMessage({ type, scanId, number }, appOrigin);
+      } else {
+        window.close();
+      }
+    }
+  </script>
+</body>
+</html>
